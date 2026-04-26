@@ -1,5 +1,6 @@
 "use client";
 import {
+  memo,
   Suspense,
   useCallback,
   useEffect,
@@ -15,6 +16,7 @@ import { useLocalStorage } from "usehooks-ts";
 import confetti from "canvas-confetti";
 import FloorPageLayout from "../components/FloorPageLayout";
 import FloorButton from "../components/FloorButton";
+import { useFloorChannel } from "../hooks/useFloorChannel";
 
 interface Round {
   category: Category;
@@ -114,26 +116,32 @@ export function Projector() {
     }, randomDuration);
   }, [gameDetails, setSelectedFloorPiece, setGameDetails]);
 
-  useEffect(() => {
-    const channel = new BroadcastChannel("the-floor-projector");
-    channel.addEventListener("message", (event) => {
-      switch (event.data.type) {
-        case PROJECTOR_MESSAGE_TYPE.RANDOMIZER:
-          onRandomize();
-          break;
-        case PROJECTOR_MESSAGE_TYPE.GO_BACK_TO_FLOOR:
-          setSelectedFloorPiece(undefined);
-          break;
-        case PROJECTOR_MESSAGE_TYPE.RESTART:
-          onRestart();
-          break;
-        default:
-          console.warn("Unknown message type", event.data.type);
-          break;
-      }
-    });
+  // Use refs so the channel listener always calls the latest callbacks
+  // without needing to tear down and re-create the channel
+  const onRandomizeRef = useRef(onRandomize);
+  useEffect(() => { onRandomizeRef.current = onRandomize; });
+  const onRestartRef = useRef(onRestart);
+  useEffect(() => { onRestartRef.current = onRestart; });
 
-    // Cleanup on unmount
+  useFloorChannel("the-floor-projector", (event) => {
+    switch (event.data.type) {
+      case PROJECTOR_MESSAGE_TYPE.RANDOMIZER:
+        onRandomizeRef.current();
+        break;
+      case PROJECTOR_MESSAGE_TYPE.GO_BACK_TO_FLOOR:
+        setSelectedFloorPiece(undefined);
+        break;
+      case PROJECTOR_MESSAGE_TYPE.RESTART:
+        onRestartRef.current();
+        break;
+      default:
+        console.warn("Unknown message type", event.data.type);
+        break;
+    }
+  });
+
+  // Cleanup timers on unmount
+  useEffect(() => {
     return () => {
       if (randomizeIntervalRef.current) {
         clearInterval(randomizeIntervalRef.current);
@@ -141,10 +149,8 @@ export function Projector() {
       if (randomizeTimeoutRef.current) {
         clearTimeout(randomizeTimeoutRef.current);
       }
-
-      channel.close();
     };
-  }, [onRestart, onRandomize]);
+  }, []);
 
   const highlightedFloorPieceCategories = useMemo(() => {
     const allSelectedFloorPieces =
@@ -253,6 +259,16 @@ export function Projector() {
     }
   }, [whoIsRemaining]);
 
+  // Don't render until after hydration to avoid mismatch
+  // (localStorage is unavailable during SSR, so gameDetails would be undefined)
+  if (!mounted) {
+    return (
+      <FloorPageLayout>
+        <div className="grid grid-cols-4 grid-rows-10 h-full p-20 w-full" />
+      </FloorPageLayout>
+    );
+  }
+
   if (!gameDetails) {
     return (
       <FloorPageLayout>
@@ -267,15 +283,6 @@ export function Projector() {
             Go Back
           </FloorButton>
         </div>
-      </FloorPageLayout>
-    );
-  }
-
-  // Don't render until after hydration to avoid mismatch
-  if (!mounted) {
-    return (
-      <FloorPageLayout>
-        <div className="grid grid-cols-4 grid-rows-10 h-full p-20 w-full" />
       </FloorPageLayout>
     );
   }
@@ -330,7 +337,7 @@ export function Projector() {
   );
 }
 
-function FloorPiece({
+const FloorPiece = memo(function FloorPiece({
   floorPiece,
   isSelected,
   isRandomizing = false,
@@ -374,7 +381,7 @@ function FloorPiece({
       )}
     </button>
   );
-}
+});
 
 const getHighlightedFloorPieceCategories = (
   selectedIndex: number,

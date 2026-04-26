@@ -137,6 +137,15 @@ body {
     0 0 30px rgba(255, 107, 53, 0.6);
 }
 
+/* Fade-in animation for round example transitions */
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.animate-fade-in {
+  animation: fade-in 200ms ease-in;
+}
+
 /* Circular glow effect */
 .circle-glow {
   position: relative;
