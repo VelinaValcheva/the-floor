@@ -337,39 +337,47 @@ export function Projector() {
 
   return (
     <FloorPageLayout>
-      <div
-        className="grid h-screen p-20 w-full"
-        style={{
-          gridTemplateColumns: `repeat(${totalCols}, 1fr)`,
-          gridTemplateRows: `repeat(${gridRows}, 1fr)`,
-        }}
-      >
-        {gameDetails?.data?.map((floorPiece: FloorData, index: number) => {
-          const isSameCategoryAndPerson =
-            selectedFloorPiece?.category === floorPiece.category &&
-            selectedFloorPiece?.person === floorPiece.person;
+      <div className="flex flex-col h-full w-full">
+        <h1
+          className="font-bold pt-20 text-8xl text-center metallic-text"
+          style={{ color: "gold", textShadow: "0 0 20px gold" }}
+        >
+          THE FLOOR
+        </h1>
+        <div
+          className="grid flex-1 min-h-0 p-20 w-full"
+          style={{
+            gridTemplateColumns: `repeat(${totalCols}, 1fr)`,
+            gridTemplateRows: `repeat(${gridRows}, 1fr)`,
+          }}
+        >
+          {gameDetails?.data?.map((floorPiece: FloorData, index: number) => {
+            const isSameCategoryAndPerson =
+              selectedFloorPiece?.category === floorPiece.category &&
+              selectedFloorPiece?.person === floorPiece.person;
 
-          const isHighlighted = highlightedFloorPieceCategories.includes(
-            floorPiece.category,
-          );
+            const isHighlighted = highlightedFloorPieceCategories.includes(
+              floorPiece.category,
+            );
 
-          const colSpan =
-            index < fullRowItemCount ? fullRowItemSpan : lastRowItemSpan;
+            const colSpan =
+              index < fullRowItemCount ? fullRowItemSpan : lastRowItemSpan;
 
-          return (
-            <FloorPiece
-              key={floorPiece.category + "-" + index}
-              floorPiece={floorPiece}
-              isSelected={isSameCategoryAndPerson}
-              isHighlighted={!isRandomizing && isHighlighted}
-              isRandomizing={isRandomizing}
-              onSelect={onStartRound}
-              selectedFloorPiece={selectedFloorPiece}
-              gridCols={gridCols}
-              colSpan={colSpan}
-            />
-          );
-        })}
+            return (
+              <FloorPiece
+                key={floorPiece.category + "-" + index}
+                floorPiece={floorPiece}
+                isSelected={isSameCategoryAndPerson}
+                isHighlighted={!isRandomizing && isHighlighted}
+                isRandomizing={isRandomizing}
+                onSelect={onStartRound}
+                selectedFloorPiece={selectedFloorPiece}
+                gridCols={gridCols}
+                colSpan={colSpan}
+              />
+            );
+          })}
+        </div>
       </div>
     </FloorPageLayout>
   );
