@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Category, FLOOR_DATA, FloorData, GameDetails } from "../data";
+import { Category, FloorData, GameDetails } from "../data";
 import classNames from "classnames";
 import { PROJECTOR_MESSAGE_TYPE } from "../presenter/page";
 import Round from "./round";
@@ -37,7 +37,7 @@ export function Projector() {
 
   const [round, setRound] = useLocalStorage<Round | undefined>(
     "the-floor-round",
-    undefined
+    undefined,
   );
 
   const [isRandomizing, setIsRandomizing] = useState(false);
@@ -119,9 +119,13 @@ export function Projector() {
   // Use refs so the channel listener always calls the latest callbacks
   // without needing to tear down and re-create the channel
   const onRandomizeRef = useRef(onRandomize);
-  useEffect(() => { onRandomizeRef.current = onRandomize; });
+  useEffect(() => {
+    onRandomizeRef.current = onRandomize;
+  });
   const onRestartRef = useRef(onRestart);
-  useEffect(() => { onRestartRef.current = onRestart; });
+  useEffect(() => {
+    onRestartRef.current = onRestart;
+  });
 
   useFloorChannel("the-floor-projector", (event) => {
     switch (event.data.type) {
@@ -152,6 +156,11 @@ export function Projector() {
     };
   }, []);
 
+  const gridCols = useMemo(() => {
+    const count = gameDetails?.data?.length ?? 0;
+    return Math.ceil(Math.sqrt(count));
+  }, [gameDetails]);
+
   const highlightedFloorPieceCategories = useMemo(() => {
     const allSelectedFloorPieces =
       gameDetails?.data
@@ -172,19 +181,19 @@ export function Projector() {
         getHighlightedFloorPieceCategories(
           index,
           selectedFloorPiece?.person ?? "",
-          gameDetails?.data ?? []
-        )
+          gameDetails?.data ?? [],
+          gridCols,
+        ),
       )
-      // Filter out selected piece if it's in the highlighted categories
       .filter((category) => category !== selectedFloorPiece?.category);
 
-    return highlightedFloorPieceCategories;
-  }, [selectedFloorPiece, gameDetails]);
+    return Array.from(new Set(highlightedFloorPieceCategories));
+  }, [selectedFloorPiece, gameDetails, gridCols]);
 
   const onSelectOrMerge = (
     winner: FloorData,
     loser: FloorData,
-    newCategory: Category
+    newCategory: Category,
   ) => {
     const newWinnerPiece = {
       ...winner,
@@ -229,19 +238,28 @@ export function Projector() {
         return;
       }
 
+      // Deselect if clicking the same piece again
+      const isSamePiece =
+        selectedFloorPiece.category === floorPiece.category &&
+        selectedFloorPiece.person === floorPiece.person;
+      if (isSamePiece) {
+        setSelectedFloorPiece(undefined);
+        return;
+      }
+
       setRound({
         category: floorPiece.category,
         challenger: selectedFloorPiece,
         defender: floorPiece,
       });
     },
-    [selectedFloorPiece, setSelectedFloorPiece, setRound]
+    [selectedFloorPiece, setSelectedFloorPiece, setRound],
   );
 
   const whoIsRemaining = useMemo(
     () =>
       new Set(gameDetails?.data?.map((piece: FloorData) => piece.person) ?? []),
-    [gameDetails]
+    [gameDetails],
   );
 
   useEffect(() => {
@@ -264,7 +282,7 @@ export function Projector() {
   if (!mounted) {
     return (
       <FloorPageLayout>
-        <div className="grid grid-cols-4 grid-rows-10 h-full p-20 w-full" />
+        <div className="grid h-full p-20 w-full" />
       </FloorPageLayout>
     );
   }
@@ -308,17 +326,35 @@ export function Projector() {
     );
   }
 
+  const totalTiles = gameDetails?.data?.length ?? 0;
+  const gridRows = Math.ceil(totalTiles / gridCols);
+  const lastRowCount = totalTiles % gridCols;
+  const hasIncompleteRow = lastRowCount > 0;
+  const totalCols = hasIncompleteRow ? gridCols * lastRowCount : gridCols;
+  const fullRowItemSpan = hasIncompleteRow ? lastRowCount : 1;
+  const lastRowItemSpan = hasIncompleteRow ? gridCols : 1;
+  const fullRowItemCount = totalTiles - lastRowCount;
+
   return (
     <FloorPageLayout>
-      <div className="grid grid-cols-4 grid-rows-9 h-full p-20 w-full">
+      <div
+        className="grid h-screen p-20 w-full"
+        style={{
+          gridTemplateColumns: `repeat(${totalCols}, 1fr)`,
+          gridTemplateRows: `repeat(${gridRows}, 1fr)`,
+        }}
+      >
         {gameDetails?.data?.map((floorPiece: FloorData, index: number) => {
           const isSameCategoryAndPerson =
             selectedFloorPiece?.category === floorPiece.category &&
             selectedFloorPiece?.person === floorPiece.person;
 
           const isHighlighted = highlightedFloorPieceCategories.includes(
-            floorPiece.category
+            floorPiece.category,
           );
+
+          const colSpan =
+            index < fullRowItemCount ? fullRowItemSpan : lastRowItemSpan;
 
           return (
             <FloorPiece
@@ -329,6 +365,8 @@ export function Projector() {
               isRandomizing={isRandomizing}
               onSelect={onStartRound}
               selectedFloorPiece={selectedFloorPiece}
+              gridCols={gridCols}
+              colSpan={colSpan}
             />
           );
         })}
@@ -344,82 +382,118 @@ const FloorPiece = memo(function FloorPiece({
   isHighlighted = isRandomizing,
   onSelect,
   selectedFloorPiece,
+  gridCols,
+  colSpan = 1,
 }: {
   floorPiece: FloorData;
-  /** Selected floor piece */
   isSelected: boolean;
-  /** Highlighted floor piece surrounding the selected floor piece */
   isHighlighted: boolean;
-
   isRandomizing: boolean;
   onSelect: (floorPiece: FloorData) => void;
   selectedFloorPiece?: FloorData;
+  gridCols: number;
+  colSpan?: number;
 }) {
   const onClick = () => {
+    // Allow clicking selected piece (to deselect) or highlighted pieces (to attack)
+    if (isSelected) {
+      onSelect(floorPiece);
+      return;
+    }
     if (!isHighlighted && selectedFloorPiece) return;
-
     onSelect(floorPiece);
   };
+
+  const showCategory = (isSelected || isHighlighted) && !isRandomizing;
+  const isSmallGrid = gridCols <= 3;
 
   return (
     <button
       className={classNames(
-        "flex flex-col items-center justify-center border border-white font-bold",
+        "flex flex-col items-center justify-center border border-white font-bold overflow-hidden",
         {
           "bg-blue-100 text-black": isSelected,
           "bg-blue-400": isHighlighted,
           "text-white": !isSelected && !isHighlighted,
           "border-yellow-500 border-2": isHighlighted,
-        }
+        },
       )}
+      style={{ gridColumn: `span ${colSpan}` }}
       onClick={onClick}
     >
-      <p>{floorPiece.person}</p>
-      {/* <p>{floorPiece.category}</p> */}
-      {(isSelected || isHighlighted) && !isRandomizing && (
-        <p>{floorPiece.category}</p>
-      )}
+      <p className={isSmallGrid ? "text-lg" : "text-sm"}>{floorPiece.person}</p>
+      <p
+        className={classNames(
+          isSmallGrid ? "text-sm" : "text-xs",
+          showCategory ? "opacity-100" : "opacity-0",
+        )}
+      >
+        {floorPiece.category}
+      </p>
     </button>
   );
 });
 
+type GridPosition = { row: number; colStart: number; colEnd: number };
+
+const getGridPosition = (
+  index: number,
+  totalTiles: number,
+  gridCols: number,
+): GridPosition => {
+  const lastRowCount = totalTiles % gridCols;
+  const hasIncompleteRow = lastRowCount > 0;
+  const fullRowItemSpan = hasIncompleteRow ? lastRowCount : 1;
+  const lastRowItemSpan = hasIncompleteRow ? gridCols : 1;
+  const fullRowItemCount = totalTiles - lastRowCount;
+
+  if (index < fullRowItemCount) {
+    const row = Math.floor(index / gridCols);
+    const colInRow = index % gridCols;
+    const colStart = colInRow * fullRowItemSpan;
+    return { row, colStart, colEnd: colStart + fullRowItemSpan - 1 };
+  }
+  const row = fullRowItemCount / gridCols;
+  const colInRow = index - fullRowItemCount;
+  const colStart = colInRow * lastRowItemSpan;
+  return { row, colStart, colEnd: colStart + lastRowItemSpan - 1 };
+};
+
+const isVisuallyAdjacent = (a: GridPosition, b: GridPosition): boolean => {
+  const rowDiff = Math.abs(a.row - b.row);
+  if (rowDiff > 1) return false;
+
+  if (rowDiff === 0) {
+    return a.colEnd + 1 === b.colStart || b.colEnd + 1 === a.colStart;
+  }
+  return a.colStart <= b.colEnd && a.colEnd >= b.colStart;
+};
+
 const getHighlightedFloorPieceCategories = (
   selectedIndex: number,
   selectedPerson: string,
-  floorPieces: FloorData[]
+  floorPieces: FloorData[],
+  cols: number,
 ): string[] => {
   if (selectedIndex === -1) return [];
 
-  const COLS = 4;
-  const adjacentIndices: number[] = [];
+  const totalTiles = floorPieces.length;
+  const selectedPos = getGridPosition(selectedIndex, totalTiles, cols);
 
-  // Above
-  if (selectedIndex >= COLS) {
-    adjacentIndices.push(selectedIndex - COLS);
+  const categories: string[] = [];
+  for (let i = 0; i < floorPieces.length; i++) {
+    if (i === selectedIndex) continue;
+    const piece = floorPieces[i];
+    if (!piece || piece.person === selectedPerson) continue;
+    const pos = getGridPosition(i, totalTiles, cols);
+    if (isVisuallyAdjacent(selectedPos, pos)) {
+      categories.push(piece.category);
+    }
   }
-
-  // Below
-  if (selectedIndex < floorPieces.length - COLS) {
-    adjacentIndices.push(selectedIndex + COLS);
-  }
-
-  // Left (check we're not on the left edge)
-  if (selectedIndex % COLS !== 0) {
-    adjacentIndices.push(selectedIndex - 1);
-  }
-
-  // Right (check we're not on the right edge)
-  if (selectedIndex % COLS !== COLS - 1) {
-    adjacentIndices.push(selectedIndex + 1);
-  }
-
-  return adjacentIndices
-    .filter((index) => floorPieces[index]?.person !== selectedPerson)
-    .map((index) => floorPieces[index])
-    .map((piece) => piece?.category);
+  return categories;
 };
 
-export default function ProjectorPage({ params }: { params: Promise<any> }) {
+export default function ProjectorPage() {
   return (
     <Suspense fallback={<div>Loading...</div>}>
       <Projector />
