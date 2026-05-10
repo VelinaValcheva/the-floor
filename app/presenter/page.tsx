@@ -31,6 +31,11 @@ export default function PresenterPage({
   params: Promise<any>;
   searchParams: Promise<any>;
 }) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
   const [projectorWindow, setProjectorWindow] = useState<Window | null>(null);
   const [roundDetails, setRoundDetails] = useState<{
     category: Category;
@@ -226,6 +231,14 @@ export default function PresenterPage({
       window.removeEventListener("keydown", handleKeyPress);
     };
   }, [roundDetails]);
+
+  if (!mounted) {
+    return (
+      <FloorPageLayout>
+        <div className="p-8 md:p-20" />
+      </FloorPageLayout>
+    );
+  }
 
   // GAME SETUP
   if (gameDetails) {

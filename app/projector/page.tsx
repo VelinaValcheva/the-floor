@@ -88,8 +88,8 @@ export function Projector() {
       }
     }, 250);
 
-    // Random duration between 4 and 6 seconds
-    const randomDuration = 2000 + Math.random() * 2000; // 4000-6000ms
+    // Random duration between 5 and 7 seconds
+    const randomDuration = 5000 + Math.random() * 2000; // 5000-7000ms
 
     // After random duration, stop the interval and mark the final piece as randomized
     randomizeTimeoutRef.current = setTimeout(() => {
@@ -160,6 +160,29 @@ export function Projector() {
     const count = gameDetails?.data?.length ?? 0;
     return Math.ceil(Math.sqrt(count));
   }, [gameDetails]);
+
+  const previousDataRef = useRef<FloorData[] | undefined>(undefined);
+  const [mergedOwnerKey, setMergedOwnerKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    const prev = previousDataRef.current;
+    const curr = gameDetails?.data;
+    if (prev && curr && prev.length === curr.length) {
+      for (let i = 0; i < curr.length; i++) {
+        if (getOwnerKey(prev[i]) !== getOwnerKey(curr[i])) {
+          setMergedOwnerKey(getOwnerKey(curr[i]));
+          break;
+        }
+      }
+    }
+    previousDataRef.current = curr;
+  }, [gameDetails?.data]);
+
+  useEffect(() => {
+    if (!mergedOwnerKey) return;
+    const t = setTimeout(() => setMergedOwnerKey(null), 900);
+    return () => clearTimeout(t);
+  }, [mergedOwnerKey]);
 
   const highlightedFloorPieceCategories = useMemo(() => {
     const allSelectedFloorPieces =
@@ -329,11 +352,7 @@ export function Projector() {
   const totalTiles = gameDetails?.data?.length ?? 0;
   const gridRows = Math.ceil(totalTiles / gridCols);
   const lastRowCount = totalTiles % gridCols;
-  const hasIncompleteRow = lastRowCount > 0;
-  const totalCols = hasIncompleteRow ? gridCols * lastRowCount : gridCols;
-  const fullRowItemSpan = hasIncompleteRow ? lastRowCount : 1;
-  const lastRowItemSpan = hasIncompleteRow ? gridCols : 1;
-  const fullRowItemCount = totalTiles - lastRowCount;
+  const totalCols = lastRowCount > 0 ? gridCols * lastRowCount : gridCols;
 
   return (
     <FloorPageLayout>
@@ -360,20 +379,65 @@ export function Projector() {
               floorPiece.category,
             );
 
-            const colSpan =
-              index < fullRowItemCount ? fullRowItemSpan : lastRowItemSpan;
+            const layout = getCellLayout(
+              index,
+              gameDetails?.data ?? [],
+              gridCols,
+            );
+            const isJustMerged =
+              mergedOwnerKey === getOwnerKey(floorPiece);
+            const pos = getGridPosition(index, totalTiles, gridCols);
 
             return (
               <FloorPiece
-                key={floorPiece.category + "-" + index}
+                key={index}
                 floorPiece={floorPiece}
                 isSelected={isSameCategoryAndPerson}
                 isHighlighted={!isRandomizing && isHighlighted}
                 isRandomizing={isRandomizing}
                 onSelect={onStartRound}
                 selectedFloorPiece={selectedFloorPiece}
-                gridCols={gridCols}
-                colSpan={colSpan}
+                position={pos}
+                borderTop={layout.borderTop}
+                borderRight={layout.borderRight}
+                borderBottom={layout.borderBottom}
+                borderLeft={layout.borderLeft}
+                isJustMerged={isJustMerged}
+              />
+            );
+          })}
+          {gameDetails?.data?.map((floorPiece: FloorData, index: number) => {
+            const layout = getCellLayout(
+              index,
+              gameDetails?.data ?? [],
+              gridCols,
+            );
+            if (!layout.isCanonical) return null;
+
+            const isSameCategoryAndPerson =
+              selectedFloorPiece?.category === floorPiece.category &&
+              selectedFloorPiece?.person === floorPiece.person;
+            const isHighlighted = highlightedFloorPieceCategories.includes(
+              floorPiece.category,
+            );
+            const isJustMerged =
+              mergedOwnerKey === getOwnerKey(floorPiece);
+            const placement = getLabelPlacement(
+              index,
+              gameDetails?.data ?? [],
+              gridCols,
+            );
+
+            return (
+              <TerritoryLabel
+                key={`label-${index}`}
+                floorPiece={floorPiece}
+                placement={placement}
+                isSelected={isSameCategoryAndPerson}
+                isHighlighted={!isRandomizing && isHighlighted}
+                isRandomizing={isRandomizing}
+                isJustMerged={isJustMerged}
+                isSmallGrid={gridCols <= 3}
               />
             );
           })}
@@ -390,8 +454,12 @@ const FloorPiece = memo(function FloorPiece({
   isHighlighted = isRandomizing,
   onSelect,
   selectedFloorPiece,
-  gridCols,
-  colSpan = 1,
+  position,
+  borderTop = true,
+  borderRight = true,
+  borderBottom = true,
+  borderLeft = true,
+  isJustMerged = false,
 }: {
   floorPiece: FloorData;
   isSelected: boolean;
@@ -399,11 +467,14 @@ const FloorPiece = memo(function FloorPiece({
   isRandomizing: boolean;
   onSelect: (floorPiece: FloorData) => void;
   selectedFloorPiece?: FloorData;
-  gridCols: number;
-  colSpan?: number;
+  position: GridPosition;
+  borderTop?: boolean;
+  borderRight?: boolean;
+  borderBottom?: boolean;
+  borderLeft?: boolean;
+  isJustMerged?: boolean;
 }) {
   const onClick = () => {
-    // Allow clicking selected piece (to deselect) or highlighted pieces (to attack)
     if (isSelected) {
       onSelect(floorPiece);
       return;
@@ -412,35 +483,250 @@ const FloorPiece = memo(function FloorPiece({
     onSelect(floorPiece);
   };
 
-  const showCategory = (isSelected || isHighlighted) && !isRandomizing;
-  const isSmallGrid = gridCols <= 3;
-
   return (
     <button
       className={classNames(
-        "flex flex-col items-center justify-center border border-white font-bold overflow-hidden",
+        "relative font-bold overflow-hidden",
         {
-          "bg-blue-100 text-black": isSelected,
+          "border-yellow-500": isHighlighted,
+          "border-white": !isHighlighted,
+          "border-t-2": borderTop && isHighlighted,
+          "border-r-2": borderRight && isHighlighted,
+          "border-b-2": borderBottom && isHighlighted,
+          "border-l-2": borderLeft && isHighlighted,
+          "border-t": borderTop && !isHighlighted,
+          "border-r": borderRight && !isHighlighted,
+          "border-b": borderBottom && !isHighlighted,
+          "border-l": borderLeft && !isHighlighted,
+          "bg-blue-100": isSelected,
           "bg-blue-400": isHighlighted,
-          "text-white": !isSelected && !isHighlighted,
-          "border-yellow-500 border-2": isHighlighted,
         },
       )}
-      style={{ gridColumn: `span ${colSpan}` }}
+      style={{
+        gridRowStart: position.row + 1,
+        gridRowEnd: position.row + 2,
+        gridColumnStart: position.colStart + 1,
+        gridColumnEnd: position.colEnd + 2,
+      }}
       onClick={onClick}
     >
-      <p className={isSmallGrid ? "text-lg" : "text-sm"}>{floorPiece.person}</p>
-      <p
-        className={classNames(
-          isSmallGrid ? "text-sm" : "text-xs",
-          showCategory ? "opacity-100" : "opacity-0",
-        )}
-      >
-        {floorPiece.category}
-      </p>
+      {isJustMerged && (
+        <span
+          className="animate-merge-glow absolute inset-0 pointer-events-none"
+          aria-hidden
+        />
+      )}
     </button>
   );
 });
+
+type LabelPlacement = {
+  rowStart: number;
+  rowEnd: number;
+  colStart: number;
+  colEnd: number;
+};
+
+const TerritoryLabel = memo(function TerritoryLabel({
+  floorPiece,
+  placement,
+  isSelected,
+  isHighlighted,
+  isRandomizing,
+  isJustMerged,
+  isSmallGrid,
+}: {
+  floorPiece: FloorData;
+  placement: LabelPlacement;
+  isSelected: boolean;
+  isHighlighted: boolean;
+  isRandomizing: boolean;
+  isJustMerged: boolean;
+  isSmallGrid: boolean;
+}) {
+  const showCategory = (isSelected || isHighlighted) && !isRandomizing;
+
+  return (
+    <div
+      className={classNames(
+        "relative z-10 flex flex-col items-center justify-center font-bold pointer-events-none px-2 text-center",
+        isSelected ? "text-black" : "text-white",
+      )}
+      style={{
+        gridRowStart: placement.rowStart + 1,
+        gridRowEnd: placement.rowEnd + 2,
+        gridColumnStart: placement.colStart + 1,
+        gridColumnEnd: placement.colEnd + 2,
+      }}
+    >
+      <div
+        key={getOwnerKey(floorPiece)}
+        className={classNames(
+          "flex flex-col items-center justify-center",
+          isJustMerged && "animate-merge-in",
+        )}
+      >
+        <p className={isSmallGrid ? "text-lg" : "text-sm"}>
+          {floorPiece.person}
+        </p>
+        <p
+          className={classNames(
+            "transition-opacity duration-300",
+            isSmallGrid ? "text-sm" : "text-xs",
+            showCategory || isJustMerged ? "opacity-100" : "opacity-0",
+          )}
+        >
+          {floorPiece.category}
+        </p>
+      </div>
+    </div>
+  );
+});
+
+const getLabelPlacement = (
+  canonicalIndex: number,
+  data: FloorData[],
+  cols: number,
+): LabelPlacement => {
+  const totalTiles = data.length;
+  const owner = getOwnerKey(data[canonicalIndex]);
+  const memberPositions: GridPosition[] = [];
+  let rowStart = Infinity;
+  let rowEnd = -Infinity;
+  let colStart = Infinity;
+  let colEnd = -Infinity;
+
+  for (let i = 0; i < totalTiles; i++) {
+    if (getOwnerKey(data[i]) === owner) {
+      const pos = getGridPosition(i, totalTiles, cols);
+      memberPositions.push(pos);
+      if (pos.row < rowStart) rowStart = pos.row;
+      if (pos.row > rowEnd) rowEnd = pos.row;
+      if (pos.colStart < colStart) colStart = pos.colStart;
+      if (pos.colEnd > colEnd) colEnd = pos.colEnd;
+    }
+  }
+
+  let bboxFullyOwned = true;
+  for (let i = 0; i < totalTiles; i++) {
+    if (getOwnerKey(data[i]) === owner) continue;
+    const pos = getGridPosition(i, totalTiles, cols);
+    const overlapsBox =
+      pos.row >= rowStart &&
+      pos.row <= rowEnd &&
+      pos.colStart <= colEnd &&
+      pos.colEnd >= colStart;
+    if (overlapsBox) {
+      bboxFullyOwned = false;
+      break;
+    }
+  }
+
+  if (bboxFullyOwned) {
+    return { rowStart, rowEnd, colStart, colEnd };
+  }
+
+  const avgRow =
+    memberPositions.reduce((sum, p) => sum + p.row, 0) / memberPositions.length;
+  const avgCol =
+    memberPositions.reduce((sum, p) => sum + (p.colStart + p.colEnd) / 2, 0) /
+    memberPositions.length;
+  let best = memberPositions[0];
+  let bestDist = Infinity;
+  for (const p of memberPositions) {
+    const cx = (p.colStart + p.colEnd) / 2;
+    const d = (p.row - avgRow) ** 2 + (cx - avgCol) ** 2;
+    if (d < bestDist) {
+      bestDist = d;
+      best = p;
+    }
+  }
+  return {
+    rowStart: best.row,
+    rowEnd: best.row,
+    colStart: best.colStart,
+    colEnd: best.colEnd,
+  };
+};
+
+const getOwnerKey = (piece: FloorData) => `${piece.person}|${piece.category}`;
+
+type CellLayout = {
+  borderTop: boolean;
+  borderRight: boolean;
+  borderBottom: boolean;
+  borderLeft: boolean;
+  isCanonical: boolean;
+};
+
+const getCellLayout = (
+  index: number,
+  data: FloorData[],
+  cols: number,
+): CellLayout => {
+  const totalTiles = data.length;
+  if (cols <= 0 || totalTiles === 0) {
+    return {
+      borderTop: true,
+      borderRight: true,
+      borderBottom: true,
+      borderLeft: true,
+      isCanonical: true,
+    };
+  }
+  const owner = getOwnerKey(data[index]);
+  const pos = getGridPosition(index, totalTiles, cols);
+
+  let hasUp = false;
+  let allUpSame = true;
+  let hasDown = false;
+  let allDownSame = true;
+  let hasLeft = false;
+  let allLeftSame = true;
+  let hasRight = false;
+  let allRightSame = true;
+
+  for (let i = 0; i < totalTiles; i++) {
+    if (i === index) continue;
+    const otherPos = getGridPosition(i, totalTiles, cols);
+    const otherIsSame = getOwnerKey(data[i]) === owner;
+    const colsOverlap =
+      otherPos.colStart <= pos.colEnd && otherPos.colEnd >= pos.colStart;
+
+    if (otherPos.row === pos.row - 1 && colsOverlap) {
+      hasUp = true;
+      if (!otherIsSame) allUpSame = false;
+    }
+    if (otherPos.row === pos.row + 1 && colsOverlap) {
+      hasDown = true;
+      if (!otherIsSame) allDownSame = false;
+    }
+    if (otherPos.row === pos.row && otherPos.colEnd === pos.colStart - 1) {
+      hasLeft = true;
+      if (!otherIsSame) allLeftSame = false;
+    }
+    if (otherPos.row === pos.row && otherPos.colStart === pos.colEnd + 1) {
+      hasRight = true;
+      if (!otherIsSame) allRightSame = false;
+    }
+  }
+
+  let isCanonical = true;
+  for (let i = 0; i < index; i++) {
+    if (getOwnerKey(data[i]) === owner) {
+      isCanonical = false;
+      break;
+    }
+  }
+
+  return {
+    borderTop: !(hasUp && allUpSame),
+    borderRight: !(hasRight && allRightSame),
+    borderBottom: !(hasDown && allDownSame),
+    borderLeft: !(hasLeft && allLeftSame),
+    isCanonical,
+  };
+};
 
 type GridPosition = { row: number; colStart: number; colEnd: number };
 
