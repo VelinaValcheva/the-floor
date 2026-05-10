@@ -7,6 +7,7 @@ import FloorButton from "../components/FloorButton";
 import FloorPageLayout from "../components/FloorPageLayout";
 import { useLocalStorage } from "usehooks-ts";
 import { useFloorChannel } from "../hooks/useFloorChannel";
+import { useSound } from "../hooks/useSound";
 import Link from "next/link";
 
 export enum PROJECTOR_MESSAGE_TYPE {
@@ -159,7 +160,10 @@ export default function PresenterPage({
     }
   };
 
+  const { playSound } = useSound();
+
   const triggerRandomizer = () => {
+    playSound("randomizer");
     postToProjector({ type: PROJECTOR_MESSAGE_TYPE.RANDOMIZER });
   };
 

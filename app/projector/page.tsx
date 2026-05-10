@@ -86,7 +86,7 @@ export function Projector() {
       }
     }, 250);
 
-    const randomDuration = 5000 + Math.random() * 2000;
+    const randomDuration = 13000;
 
     randomizeTimeoutRef.current = setTimeout(() => {
       if (randomizeIntervalRef.current) {

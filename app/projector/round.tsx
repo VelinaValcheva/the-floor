@@ -229,6 +229,9 @@ export default function Round({
       case PROJECTOR_MESSAGE_TYPE.REVEAL_ROUND:
         onRevealRef.current();
         break;
+      case PROJECTOR_MESSAGE_TYPE.RANDOMIZER:
+        playSoundRef.current("randomizer");
+        break;
       default:
         console.warn("Unknown message type", event.data.type);
         break;
