@@ -68,53 +68,34 @@ export function Projector() {
       clearTimeout(randomizeTimeoutRef.current);
     }
 
-    const unrandomizedPieces =
-      gameDetails?.data?.filter((piece) => !piece.hasPlayed) ?? [];
+    const data = gameDetails?.data ?? [];
+    const uniquePersons = Array.from(new Set(data.map((p) => p.person)));
 
-    if (unrandomizedPieces.length === 0) {
+    if (uniquePersons.length === 0) {
       setIsRandomizing(false);
       return;
     }
 
-    // Start interval that picks a random piece every second
     randomizeIntervalRef.current = setInterval(() => {
-      const randomFloorPiece =
-        unrandomizedPieces[
-          Math.floor(Math.random() * unrandomizedPieces.length)
-        ];
+      const randomPerson =
+        uniquePersons[Math.floor(Math.random() * uniquePersons.length)];
+      const randomFloorPiece = data.find((p) => p.person === randomPerson);
       if (randomFloorPiece) {
         finalSelectedPieceRef.current = randomFloorPiece;
         setSelectedFloorPiece(randomFloorPiece);
       }
     }, 250);
 
-    // Random duration between 5 and 7 seconds
-    const randomDuration = 5000 + Math.random() * 2000; // 5000-7000ms
+    const randomDuration = 5000 + Math.random() * 2000;
 
-    // After random duration, stop the interval and mark the final piece as randomized
     randomizeTimeoutRef.current = setTimeout(() => {
       if (randomizeIntervalRef.current) {
         clearInterval(randomizeIntervalRef.current);
         randomizeIntervalRef.current = null;
       }
-
-      const finalPiece = finalSelectedPieceRef.current;
-      if (finalPiece) {
-        setIsRandomizing(false);
-        setGameDetails((prev) => {
-          return {
-            ...prev,
-            data:
-              prev?.data?.map((piece) => ({
-                ...piece,
-                hasPlayed:
-                  piece.person === finalPiece.person ? true : piece.hasPlayed,
-              })) ?? [],
-          };
-        });
-      }
+      setIsRandomizing(false);
     }, randomDuration);
-  }, [gameDetails, setSelectedFloorPiece, setGameDetails]);
+  }, [gameDetails, setSelectedFloorPiece]);
 
   // Use refs so the channel listener always calls the latest callbacks
   // without needing to tear down and re-create the channel
