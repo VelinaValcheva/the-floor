@@ -547,13 +547,13 @@ const TerritoryLabel = memo(function TerritoryLabel({
           isJustMerged && "animate-merge-in",
         )}
       >
-        <p className={isSmallGrid ? "text-lg" : "text-sm"}>
+        <p className={isSmallGrid ? "text-5xl" : "text-xl"}>
           {floorPiece.person}
         </p>
         <p
           className={classNames(
-            "transition-opacity duration-300",
-            isSmallGrid ? "text-sm" : "text-xs",
+            "transition-opacity duration-300 mt-4",
+            isSmallGrid ? "text-4xl" : "text-lg",
             showCategory || isJustMerged ? "opacity-100" : "opacity-0",
           )}
         >
