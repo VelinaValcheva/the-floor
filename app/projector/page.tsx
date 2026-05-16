@@ -119,6 +119,12 @@ export function Projector() {
       case PROJECTOR_MESSAGE_TYPE.RESTART:
         onRestartRef.current();
         break;
+      case PROJECTOR_MESSAGE_TYPE.START_ROUND:
+      case PROJECTOR_MESSAGE_TYPE.FINISH_ROUND:
+      case PROJECTOR_MESSAGE_TYPE.PASS_ROUND:
+      case PROJECTOR_MESSAGE_TYPE.REVEAL_ROUND:
+        // Handled by Round when a duel is active
+        break;
       default:
         console.warn("Unknown message type", event.data.type);
         break;

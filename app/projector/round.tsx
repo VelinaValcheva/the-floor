@@ -43,7 +43,7 @@ export default function Round({
 }) {
   const { folder, examples: rawExamples } = CATEGORY_METADATA[category];
   const searchParams = useSearchParams();
-  const { playSound, preloadSounds } = useSound();
+  const { playSound, preloadSounds, unlockAudio, isAudioUnlocked } = useSound();
 
   const [selectedExampleIndex, setSelectedExampleIndex] = useState(0);
 
@@ -270,9 +270,20 @@ export default function Round({
     revealExampleName === REVEAL_STATE.PASSED ||
     revealExampleName === REVEAL_STATE.FINISHED;
 
+  const soundUnlockOverlay = !isAudioUnlocked ? (
+    <button
+      type="button"
+      className="absolute inset-0 z-50 flex items-center justify-center bg-black/70 text-white text-3xl font-bold cursor-pointer"
+      onClick={() => void unlockAudio()}
+    >
+      Click to enable sound
+    </button>
+  ) : null;
+
   if (currentTurn == null) {
     return (
       <FloorPageLayout>
+        {soundUnlockOverlay}
         <div className="flex items-center justify-center w-full h-full">
           <p className="text-[12rem] font-bold text-yellow-500 text-center">
             {countdown !== null ? countdown : "THE FLOOR"}
@@ -284,6 +295,7 @@ export default function Round({
 
   return (
     <FloorPageLayout>
+      {soundUnlockOverlay}
       <div className="p-10 relative w-full h-full">
         <div className="flex flex-col items-center justify-center bg-white h-[75vh] mx-auto rounded-lg p-4">
           <RoundDisplay
