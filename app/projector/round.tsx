@@ -14,6 +14,7 @@ import {
   PROJECTOR_MESSAGE_TYPE,
 } from "../presenter/page";
 import { useSound } from "../hooks/useSound";
+import { useFloorChannel } from "../hooks/useFloorChannel";
 import { useSearchParams } from "next/navigation";
 import FloorPageLayout from "../components/FloorPageLayout";
 
@@ -41,9 +42,8 @@ export default function Round({
   ) => void;
 }) {
   const { folder, examples: rawExamples } = CATEGORY_METADATA[category];
-  const channel = new BroadcastChannel("the-floor-presenter");
   const searchParams = useSearchParams();
-  const { playSound, preloadSounds } = useSound();
+  const { playSound, preloadSounds, unlockAudio, isAudioUnlocked } = useSound();
 
   const [selectedExampleIndex, setSelectedExampleIndex] = useState(0);
 
@@ -58,7 +58,18 @@ export default function Round({
     REVEAL_STATE.NOT_STARTED
   );
 
+  // Refs for values that callbacks need to read at call-time (not closure-time)
   const revealExampleNameRef = useRef(revealExampleName);
+  const challengerTimeRef = useRef(challengerTimeLeft);
+  const defenderTimeRef = useRef(defenderTimeLeft);
+  const currentTurnRef = useRef(currentTurn);
+  const selectedExampleIndexRef = useRef(selectedExampleIndex);
+
+  useEffect(() => { revealExampleNameRef.current = revealExampleName; });
+  useEffect(() => { challengerTimeRef.current = challengerTimeLeft; });
+  useEffect(() => { defenderTimeRef.current = defenderTimeLeft; });
+  useEffect(() => { currentTurnRef.current = currentTurn; });
+  useEffect(() => { selectedExampleIndexRef.current = selectedExampleIndex; });
 
   const shuffle = (items: any[]) => {
     return items.sort(() => Math.random() - 0.5);
@@ -72,16 +83,16 @@ export default function Round({
     return rawExamples;
   }, [rawExamples, searchParams]);
 
-  useEffect(() => {
-    revealExampleNameRef.current = revealExampleName;
-  }, [revealExampleName]);
+  // Outbound channel: round → presenter
+  const { postMessage: postToPresenter } = useFloorChannel("the-floor-presenter");
 
   const onRoundFinish = useCallback(
     (forceWin?: "challenger" | "defender") => {
       let winner =
-        challengerTimeLeft > defenderTimeLeft ? challenger : defender;
+        challengerTimeRef.current > defenderTimeRef.current ? challenger : defender;
 
-      let loser = challengerTimeLeft > defenderTimeLeft ? defender : challenger;
+      let loser =
+        challengerTimeRef.current > defenderTimeRef.current ? defender : challenger;
 
       if (forceWin) {
         winner = forceWin === "challenger" ? challenger : defender;
@@ -90,55 +101,47 @@ export default function Round({
 
       onFinish(winner, loser, challenger.category);
 
-      channel.postMessage({
+      postToPresenter({
         type: PRESENTER_MESSAGE_TYPE.END_ROUND,
       });
     },
-    [
-      challenger,
-      challengerTimeLeft,
-      defender,
-      defenderTimeLeft,
-      onFinish,
-      revealExampleName,
-      channel,
-    ]
+    [challenger, defender, onFinish, postToPresenter]
   );
 
   const onNext = useCallback(
     async (timeout: number = 1000) => {
       await new Promise((resolve) => setTimeout(resolve, timeout));
-      if (examples.length - 1 === selectedExampleIndex) {
+      if (examples.length - 1 === selectedExampleIndexRef.current) {
         setRevealExampleName(REVEAL_STATE.FINISHED);
         return;
       }
 
       setRevealExampleName(REVEAL_STATE.NOT_REVEALED);
-      setSelectedExampleIndex(selectedExampleIndex + 1);
+      setSelectedExampleIndex((prev) => prev + 1);
     },
-    [examples, selectedExampleIndex]
+    [examples]
   );
 
   const onPass = useCallback(async () => {
-    if (revealExampleName !== REVEAL_STATE.NOT_REVEALED) {
+    if (revealExampleNameRef.current !== REVEAL_STATE.NOT_REVEALED) {
       return;
     }
 
     setRevealExampleName(REVEAL_STATE.PASSED);
     playSound("incorrect-buzz");
     await onNext(3000);
-  }, [onNext, playSound, revealExampleName]);
+  }, [onNext, playSound]);
 
   const onReveal = useCallback(async () => {
-    if (revealExampleName !== REVEAL_STATE.NOT_REVEALED) {
+    if (revealExampleNameRef.current !== REVEAL_STATE.NOT_REVEALED) {
       return;
     }
 
     setRevealExampleName(REVEAL_STATE.REVEALED);
     playSound("correct-ding");
     await onNext();
-    setCurrentTurn(currentTurn === "challenger" ? "defender" : "challenger");
-  }, [currentTurn, onNext, playSound, revealExampleName]);
+    setCurrentTurn(currentTurnRef.current === "challenger" ? "defender" : "challenger");
+  }, [onNext, playSound]);
 
   useEffect(() => {
     if (countdown === null) {
@@ -199,42 +202,50 @@ export default function Round({
     return () => clearInterval(interval);
   }, [currentTurn]);
 
-  useEffect(() => {
-    const channel = new BroadcastChannel("the-floor-projector");
-    channel.addEventListener("message", (event) => {
-      switch (event.data.type) {
-        case PROJECTOR_MESSAGE_TYPE.START_ROUND:
-          setCountdown(3);
-          setRevealExampleName(REVEAL_STATE.NOT_REVEALED);
-          playSound("countdown");
-          break;
-        case PROJECTOR_MESSAGE_TYPE.FINISH_ROUND:
-          onRoundFinish(event.data.forceWin);
-          break;
-        case PROJECTOR_MESSAGE_TYPE.PASS_ROUND:
-          onPass();
-          break;
-        case PROJECTOR_MESSAGE_TYPE.REVEAL_ROUND:
-          onReveal();
-          break;
-        default:
-          console.warn("Unknown message type", event.data.type);
-          break;
-      }
+  // Refs for callbacks so the channel listener always calls the latest version
+  const onRoundFinishRef = useRef(onRoundFinish);
+  useEffect(() => { onRoundFinishRef.current = onRoundFinish; });
+  const onPassRef = useRef(onPass);
+  useEffect(() => { onPassRef.current = onPass; });
+  const onRevealRef = useRef(onReveal);
+  useEffect(() => { onRevealRef.current = onReveal; });
+  const playSoundRef = useRef(playSound);
+  useEffect(() => { playSoundRef.current = playSound; });
 
-      return () => {
-        channel.close();
-      };
-    });
-  }, [onRoundFinish, onPass, onReveal, playSound]);
+  // Inbound channel: presenter → round
+  useFloorChannel("the-floor-projector", (event) => {
+    switch (event.data.type) {
+      case PROJECTOR_MESSAGE_TYPE.START_ROUND:
+        setCountdown(3);
+        setRevealExampleName(REVEAL_STATE.NOT_REVEALED);
+        playSoundRef.current("countdown");
+        break;
+      case PROJECTOR_MESSAGE_TYPE.FINISH_ROUND:
+        onRoundFinishRef.current(event.data.forceWin);
+        break;
+      case PROJECTOR_MESSAGE_TYPE.PASS_ROUND:
+        onPassRef.current();
+        break;
+      case PROJECTOR_MESSAGE_TYPE.REVEAL_ROUND:
+        onRevealRef.current();
+        break;
+      case PROJECTOR_MESSAGE_TYPE.RANDOMIZER:
+        playSoundRef.current("randomizer");
+        break;
+      default:
+        console.warn("Unknown message type", event.data.type);
+        break;
+    }
+  });
 
   useEffect(() => {
     preloadSounds();
   }, [preloadSounds]);
 
+  // Sync current round state to presenter
   useEffect(() => {
     const example = examples[selectedExampleIndex];
-    channel.postMessage({
+    postToPresenter({
       type: PRESENTER_MESSAGE_TYPE.SET_CURRENT_ROUND_EXAMPLE,
       category,
       example,
@@ -247,7 +258,7 @@ export default function Round({
   }, [
     selectedExampleIndex,
     examples,
-    channel,
+    postToPresenter,
     category,
     revealExampleName,
     challenger,
@@ -259,9 +270,20 @@ export default function Round({
     revealExampleName === REVEAL_STATE.PASSED ||
     revealExampleName === REVEAL_STATE.FINISHED;
 
+  const soundUnlockOverlay = !isAudioUnlocked ? (
+    <button
+      type="button"
+      className="absolute inset-0 z-50 flex items-center justify-center bg-black/70 text-white text-3xl font-bold cursor-pointer"
+      onClick={() => void unlockAudio()}
+    >
+      Click to enable sound
+    </button>
+  ) : null;
+
   if (currentTurn == null) {
     return (
       <FloorPageLayout>
+        {soundUnlockOverlay}
         <div className="flex items-center justify-center w-full h-full">
           <p className="text-[12rem] font-bold text-yellow-500 text-center">
             {countdown !== null ? countdown : "THE FLOOR"}
@@ -273,6 +295,7 @@ export default function Round({
 
   return (
     <FloorPageLayout>
+      {soundUnlockOverlay}
       <div className="p-10 relative w-full h-full">
         <div className="flex flex-col items-center justify-center bg-white h-[75vh] mx-auto rounded-lg p-4">
           <RoundDisplay
@@ -379,60 +402,41 @@ export function RoundDisplay({
 
   // Preload upcoming images to prevent flashing
   useEffect(() => {
-    const preloadImages = () => {
-      // Preload the next 3 images
-      for (let i = 1; i <= 3; i++) {
-        const nextIndex = selectedExampleIndex + i;
-        if (nextIndex < examples.length) {
-          const nextExample = examples[nextIndex];
-          if (nextExample && "image" in nextExample) {
-            const img = new Image();
-            img.src = `/images/${folder}/${nextExample.image}`;
-          }
+    for (let i = 1; i <= 3; i++) {
+      const nextIndex = selectedExampleIndex + i;
+      if (nextIndex < examples.length) {
+        const nextExample = examples[nextIndex];
+        if (nextExample && "image" in nextExample) {
+          const img = new Image();
+          img.src = `/images/${folder}/${nextExample.image}`;
         }
       }
-    };
-
-    preloadImages();
+    }
   }, [selectedExampleIndex, examples, folder]);
+
+  if (!example) {
+    return null;
+  }
 
   return (
     <div className="relative w-full h-full flex items-center justify-center">
-      {examples.map((example, index) => {
-        const isSelected = index === selectedExampleIndex;
-        if ("text" in example) {
-          return (
-            <p
-              className={classNames(
-                "text-8xl text-wrap text-center font-bold text-black absolute",
-                {
-                  "opacity-0 pointer-events-none": !isSelected,
-                  "opacity-100": isSelected,
-                }
-              )}
-              key={index}
-            >
-              {example.text}
-            </p>
-          );
-        }
-
-        return (
-          <img
-            src={`/images/${folder}/${example.image}`}
-            className={classNames(
-              "absolute h-full w-auto max-w-full object-contain rounded transition-opacity duration-200",
-              {
-                "opacity-0 pointer-events-none": !isSelected,
-                "opacity-100": isSelected,
-              }
-            )}
-            key={`${folder}-${example.image}-${index}`}
-            loading="eager"
-            decoding="sync"
-          />
-        );
-      })}
+      {"text" in example ? (
+        <p
+          className="text-8xl text-wrap text-center font-bold text-black animate-fade-in"
+          key={selectedExampleIndex}
+        >
+          {example.text}
+        </p>
+      ) : (
+        <img
+          src={`/images/${folder}/${example.image}`}
+          className="h-full w-auto max-w-full object-contain rounded animate-fade-in"
+          key={`${folder}-${example.image}-${selectedExampleIndex}`}
+          loading="eager"
+          decoding="sync"
+          alt=""
+        />
+      )}
     </div>
   );
 }

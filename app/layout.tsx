@@ -1,12 +1,7 @@
 import type { Metadata } from "next";
-import { Montserrat } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
 import { Analytics } from "@vercel/analytics/next";
-const montserrat = Montserrat({
-  variable: "--font-montserrat",
-  subsets: ["latin"],
-});
 
 export const metadata: Metadata = {
   title: {
@@ -127,7 +122,7 @@ export default function RootLayout({
 
   return (
     <html lang="en">
-      <body className={`${montserrat.variable} antialiased`}>
+      <body className="antialiased">
         <Script
           id="structured-data"
           type="application/ld+json"

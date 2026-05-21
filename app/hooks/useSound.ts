@@ -1,18 +1,21 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-type SoundName = "incorrect-buzz" | "correct-ding" | "countdown";
+type SoundName = "incorrect-buzz" | "correct-ding" | "countdown" | "randomizer";
 
 const SOUND_PATHS: Record<SoundName, string> = {
   "incorrect-buzz": "/sounds/incorrect-buzz.m4a",
   "correct-ding": "/sounds/Correct ding.m4a",
   countdown: "/sounds/Countdown.m4a",
+  randomizer: "/sounds/RandomizerMusic.mp3",
 };
 
 /**
- * Custom hook for playing sounds with preloading and error handling
+ * Custom hook for playing sounds with preloading and browser autoplay unlock.
  */
 export function useSound() {
   const audioCache = useRef<Map<SoundName, HTMLAudioElement>>(new Map());
+  const unlockedRef = useRef(false);
+  const [isAudioUnlocked, setIsAudioUnlocked] = useState(false);
 
   const getAudio = useCallback((soundName: SoundName): HTMLAudioElement => {
     if (!audioCache.current.has(soundName)) {
@@ -23,45 +26,64 @@ export function useSound() {
     return audioCache.current.get(soundName)!;
   }, []);
 
+  const unlockAudio = useCallback(async () => {
+    if (unlockedRef.current) return;
+    unlockedRef.current = true;
+    setIsAudioUnlocked(true);
+
+    await Promise.all(
+      (Object.keys(SOUND_PATHS) as SoundName[]).map(async (soundName) => {
+        const audio = getAudio(soundName);
+        const previousVolume = audio.volume;
+        audio.volume = 0;
+        try {
+          await audio.play();
+          audio.pause();
+          audio.currentTime = 0;
+        } catch {
+          // Ignore — unlock may still work for subsequent plays
+        }
+        audio.volume = previousVolume;
+      }),
+    );
+  }, [getAudio]);
+
+  useEffect(() => {
+    const onGesture = () => {
+      void unlockAudio();
+    };
+
+    window.addEventListener("pointerdown", onGesture, { once: true });
+    window.addEventListener("keydown", onGesture, { once: true });
+
+    return () => {
+      window.removeEventListener("pointerdown", onGesture);
+      window.removeEventListener("keydown", onGesture);
+    };
+  }, [unlockAudio]);
+
   const playSound = useCallback(
     async (soundName: SoundName, volume: number = 1.0): Promise<void> => {
+      if (!unlockedRef.current) return;
+
       try {
         const audio = getAudio(soundName);
-
-        // Stop any current playback and reset to beginning
-        // This prevents distortion from overlapping plays or playing from wrong position
-        audio.pause();
-        audio.currentTime = 0;
         audio.volume = Math.max(0, Math.min(1, volume));
-
+        audio.currentTime = 0;
         await audio.play();
 
-        // Return a promise that resolves when the audio finishes playing
-        return new Promise<void>((resolve, reject) => {
-          const handleEnded = () => {
-            audio.removeEventListener("ended", handleEnded);
-            audio.removeEventListener("error", handleError);
-            resolve();
-          };
-
-          const handleError = (error: Event) => {
-            audio.removeEventListener("ended", handleEnded);
-            audio.removeEventListener("error", handleError);
-            reject(error);
-          };
-
-          audio.addEventListener("ended", handleEnded, { once: true });
-          audio.addEventListener("error", handleError, { once: true });
+        return new Promise<void>((resolve) => {
+          audio.addEventListener("ended", () => resolve(), { once: true });
+          audio.addEventListener("error", () => resolve(), { once: true });
         });
       } catch (error) {
-        // Silently fail if autoplay is blocked or other errors occur
-        // This is expected behavior in some browsers without user interaction
+        if (error instanceof DOMException && error.name === "NotAllowedError") {
+          return;
+        }
         console.warn(`Failed to play sound ${soundName}:`, error);
-        // Resolve anyway so the caller doesn't hang
-        return Promise.resolve();
       }
     },
-    [getAudio]
+    [getAudio],
   );
 
   const stopSound = useCallback((soundName: SoundName) => {
@@ -79,10 +101,9 @@ export function useSound() {
     });
   }, []);
 
-  // Preload all sounds on mount
   const preloadSounds = useCallback(() => {
-    Object.keys(SOUND_PATHS).forEach((soundName) => {
-      getAudio(soundName as SoundName);
+    (Object.keys(SOUND_PATHS) as SoundName[]).forEach((soundName) => {
+      getAudio(soundName);
     });
   }, [getAudio]);
 
@@ -91,5 +112,7 @@ export function useSound() {
     stopSound,
     stopAllSounds,
     preloadSounds,
+    unlockAudio,
+    isAudioUnlocked,
   };
 }

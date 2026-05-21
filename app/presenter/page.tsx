@@ -6,6 +6,8 @@ import { REVEAL_STATE, RoundDisplay } from "../projector/round";
 import FloorButton from "../components/FloorButton";
 import FloorPageLayout from "../components/FloorPageLayout";
 import { useLocalStorage } from "usehooks-ts";
+import { useFloorChannel } from "../hooks/useFloorChannel";
+import { useSound } from "../hooks/useSound";
 import Link from "next/link";
 
 export enum PROJECTOR_MESSAGE_TYPE {
@@ -30,6 +32,11 @@ export default function PresenterPage({
   params: Promise<any>;
   searchParams: Promise<any>;
 }) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
   const [projectorWindow, setProjectorWindow] = useState<Window | null>(null);
   const [roundDetails, setRoundDetails] = useState<{
     category: Category;
@@ -99,7 +106,30 @@ export default function PresenterPage({
     return CATEGORY_METADATA[roundDetails.category].examples;
   }, [roundDetails?.category, debugExamples]);
 
-  const channel = new BroadcastChannel("the-floor-projector");
+  // Outbound channel: presenter → projector
+  const { postMessage: postToProjector } = useFloorChannel("the-floor-projector");
+
+  // Inbound channel: projector → presenter
+  useFloorChannel("the-floor-presenter", (event) => {
+    switch (event.data.type) {
+      case PRESENTER_MESSAGE_TYPE.SET_CURRENT_ROUND_EXAMPLE:
+        setRoundDetails({
+          category: event.data.category,
+          challenger: event.data.challenger,
+          defender: event.data.defender,
+          exampleIndex: event.data.selectedExampleIndex,
+          roundState: event.data.state,
+          example: event.data.example,
+        });
+        break;
+      case PRESENTER_MESSAGE_TYPE.END_ROUND:
+        setRoundDetails(undefined);
+        break;
+      default:
+        console.warn("Unknown message type", event.data.type);
+        break;
+    }
+  });
 
   const openProjector = () => {
     const newWindow = window.open("/projector", "projector", "fullscreen=yes");
@@ -130,20 +160,23 @@ export default function PresenterPage({
     }
   };
 
+  const { playSound } = useSound();
+
   const triggerRandomizer = () => {
-    channel.postMessage({ type: PROJECTOR_MESSAGE_TYPE.RANDOMIZER });
+    playSound("randomizer");
+    postToProjector({ type: PROJECTOR_MESSAGE_TYPE.RANDOMIZER });
   };
 
   const triggerGoBackToFloor = () => {
-    channel.postMessage({ type: PROJECTOR_MESSAGE_TYPE.GO_BACK_TO_FLOOR });
+    postToProjector({ type: PROJECTOR_MESSAGE_TYPE.GO_BACK_TO_FLOOR });
   };
 
   const triggerStartRound = () => {
-    channel.postMessage({ type: PROJECTOR_MESSAGE_TYPE.START_ROUND });
+    postToProjector({ type: PROJECTOR_MESSAGE_TYPE.START_ROUND });
   };
 
   const triggerFinishRound = (forceWin?: "challenger" | "defender") => {
-    channel.postMessage({
+    postToProjector({
       type: PROJECTOR_MESSAGE_TYPE.FINISH_ROUND,
       forceWin,
     });
@@ -152,44 +185,16 @@ export default function PresenterPage({
   };
 
   const triggerPassRound = () => {
-    channel.postMessage({ type: PROJECTOR_MESSAGE_TYPE.PASS_ROUND });
+    postToProjector({ type: PROJECTOR_MESSAGE_TYPE.PASS_ROUND });
   };
 
   const triggerRevealRound = () => {
-    channel.postMessage({ type: PROJECTOR_MESSAGE_TYPE.REVEAL_ROUND });
+    postToProjector({ type: PROJECTOR_MESSAGE_TYPE.REVEAL_ROUND });
   };
 
   const triggerRestart = () => {
-    channel.postMessage({ type: PROJECTOR_MESSAGE_TYPE.RESTART });
+    postToProjector({ type: PROJECTOR_MESSAGE_TYPE.RESTART });
   };
-
-  useEffect(() => {
-    const channel = new BroadcastChannel("the-floor-presenter");
-    channel.addEventListener("message", (event) => {
-      switch (event.data.type) {
-        case PRESENTER_MESSAGE_TYPE.SET_CURRENT_ROUND_EXAMPLE:
-          setRoundDetails({
-            category: event.data.category,
-            challenger: event.data.challenger,
-            defender: event.data.defender,
-            exampleIndex: event.data.selectedExampleIndex,
-            roundState: event.data.state,
-            example: event.data.example,
-          });
-          break;
-        case PRESENTER_MESSAGE_TYPE.END_ROUND:
-          setRoundDetails(undefined);
-          break;
-        default:
-          console.warn("Unknown message type", event.data.type);
-          break;
-      }
-    });
-
-    return () => {
-      channel.close();
-    };
-  }, []);
 
   useEffect(() => {
     const handleKeyPress = (event: KeyboardEvent) => {
@@ -230,6 +235,14 @@ export default function PresenterPage({
       window.removeEventListener("keydown", handleKeyPress);
     };
   }, [roundDetails]);
+
+  if (!mounted) {
+    return (
+      <FloorPageLayout>
+        <div className="p-8 md:p-20" />
+      </FloorPageLayout>
+    );
+  }
 
   // GAME SETUP
   if (gameDetails) {
